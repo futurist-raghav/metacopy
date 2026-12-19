@@ -1,0 +1,9 @@
+{
+  "name": "metacopy",
+  "version": "1.0.0",
+  "description": "Copy date/time, GPS and camera/phone metadata from an original photo into Lightroom-exported files (JPEG, HEIC, PNG, TIFF, DNG, PSD, JXL, RAW sidecars...)",
+  "bin": { "metacopy": "metacopy" },
+  "files": ["metacopy"],
+  "keywords": ["exif", "lightroom", "metadata", "gps", "exiftool"],
+  "license": "MIT"
+}

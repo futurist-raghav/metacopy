@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Copy date/time, GPS and camera/phone details from an original photo into
+Lightroom-exported files (JPEG, HEIC, PNG, TIFF, DNG, PSD, WebP, AVIF, JXL, RAW, ...).
+Drag & drop files into the terminal when prompted.
+
+Usage: ./metacopy                      (interactive)
+       ./metacopy ORIGINAL EDITED...   (non-interactive)
+"""
+import os, shlex, shutil, subprocess, sys
+
+TAGS = [
+    "-EXIF:DateTimeOriginal", "-EXIF:CreateDate", "-EXIF:SubSecTimeOriginal", "-EXIF:SubSecTimeDigitized",
+    "-EXIF:OffsetTime", "-EXIF:OffsetTimeOriginal", "-EXIF:OffsetTimeDigitized",
+    "-GPS:all",
+    "-EXIF:Make", "-EXIF:Model", "-EXIF:LensMake", "-EXIF:LensModel", "-EXIF:LensInfo", "-EXIF:Software",
+    "-EXIF:ExposureTime", "-EXIF:FNumber", "-EXIF:ISO", "-EXIF:FocalLength",
+    "-EXIF:FocalLengthIn35mmFormat", "-EXIF:Flash",
+]
+# also sync the file's own dates (what Finder/Photos sort by) and Lightroom's XMP date
+EXTRA = ["-FileModifyDate<DateTimeOriginal", "-FileCreateDate<DateTimeOriginal",
+         "-XMP-photoshop:DateCreated<DateTimeOriginal"]
+# fallback for formats with no EXIF block (e.g. GIF): same data as XMP
+XMP_TAGS = ["-XMP-exif:DateTimeOriginal<DateTimeOriginal", "-XMP-xmp:CreateDate<DateTimeOriginal",
+            "-XMP-exif:GPSLatitude<GPSLatitude", "-XMP-exif:GPSLongitude<GPSLongitude",
+            "-XMP-exif:GPSAltitude<GPSAltitude", "-XMP-tiff:Make<Make", "-XMP-tiff:Model<Model",
+            "-XMP-exifEX:LensModel<LensModel", "-FileModifyDate<DateTimeOriginal"]
+
+
+def write(orig, f, tags):
+    # -overwrite_original: edits the exported file in place, no *_original backup left behind
+    r = subprocess.run(["exiftool", "-q", "-overwrite_original", "-TagsFromFile", orig, *tags, f],
+                       capture_output=True, text=True)
+    if r.returncode or "Error" in r.stderr:
+        return False, r.stderr.strip()
+    # exiftool only *warns* when a format can't hold a tag, so read the date back to be sure it landed
+    want = date(orig)
+    if want and date(f) != want:
+        return False, "format can't store this metadata"
+    return True, ""
+
+
+# proprietary RAW: never rewrite the file itself, use an Adobe-style name.xmp sidecar instead
+RAW = {".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".raf", ".orf", ".rw2", ".pef",
+       ".srw", ".x3f", ".3fr", ".iiq", ".rwl", ".erf", ".mef", ".mrw", ".dcr", ".kdc", ".fff"}
+
+
+def sidecar(orig, f):
+    xmp = os.path.splitext(f)[0] + ".xmp"
+    if os.path.exists(xmp):  # re-run: update the existing sidecar
+        ok, err = write(orig, xmp, XMP_TAGS[:-1])
+    else:
+        r = subprocess.run(["exiftool", "-q", "-o", xmp, "-TagsFromFile", orig, *XMP_TAGS[:-1], f],
+                           capture_output=True, text=True)
+        ok, err = (os.path.exists(xmp) and date(xmp) == date(orig)) or not date(orig), r.stderr.strip()
+    return ok, os.path.basename(xmp), err
+
+
+def date(f):
+    return subprocess.run(["exiftool", "-s3", "-DateTimeOriginal", f], capture_output=True, text=True).stdout.strip()
+
+
+def paths(line):
+    # a dragged file arrives as a backslash-escaped or quoted path; shlex undoes both
+    return [os.path.expanduser(p) for p in shlex.split(line)]
+
+
+def ask(prompt):
+    try:
+        return paths(input(prompt).strip())
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\ncancelled")
+
+
+def main():
+    if not shutil.which("exiftool"):
+        sys.exit("exiftool not found. Install it: brew install exiftool")
+    if len(sys.argv) > 2:
+        orig, edited = sys.argv[1], sys.argv[2:]
+    else:
+        print("Drag your ORIGINAL file here, then press Enter.")
+        o = ask("original > ")
+        if len(o) != 1:
+            sys.exit("need exactly one original file")
+        orig = o[0]
+        print("Drag the Lightroom-EXPORTED file(s) here, then press Enter.")
+        edited = ask("exported > ")
+
+    for f in [orig, *edited]:
+        if not os.path.isfile(f):
+            sys.exit(f"not a file: {f}")
+    if not edited:
+        sys.exit("no exported files given")
+    if orig in edited:
+        sys.exit("original is in the exported list; refusing to touch it")
+
+    # show what will be copied, so a missing GPS/date is visible before anything is written
+    print("\nFrom original:", flush=True)
+    subprocess.run(["exiftool", "-s", "-G1", "-DateTimeOriginal", "-OffsetTimeOriginal", "-GPSLatitude",
+                    "-GPSLongitude", "-GPSAltitude", "-Make", "-Model", "-LensModel", orig])
+
+    print()
+    failed = 0
+    for f in edited:  # one file at a time so one unsupported format doesn't block the rest
+        ok, err, how = False, "", ""
+        if os.path.splitext(f)[1].lower() not in RAW:
+            ok, err = write(orig, f, TAGS + EXTRA)
+            how = "EXIF"
+            if not ok:  # e.g. GIF has no EXIF block: store the same data as XMP
+                ok, err2 = write(orig, f, XMP_TAGS)
+                how, err = "XMP", err2 or err
+        if not ok:  # RAW, or a format that can't hold metadata (BMP, ...): write a sidecar
+            ok, name, err2 = sidecar(orig, f)
+            how, err = f"sidecar {name}", err2 or err
+        print(f"{'OK  ' if ok else 'FAIL'} {os.path.basename(f)}" + (f"  ({how})" if ok else f"  - {err}"))
+        failed += not ok
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
