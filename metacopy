@@ -6,7 +6,8 @@ Drag & drop files into the terminal when prompted.
 Usage: ./metacopy                      (interactive)
        ./metacopy ORIGINAL EDITED...   (non-interactive)
 """
-import os, shlex, shutil, subprocess, sys
+import os, re, shlex, shutil, subprocess, sys, tempfile
+from datetime import datetime
 
 TAGS = [
     "-EXIF:DateTimeOriginal", "-EXIF:CreateDate", "-EXIF:SubSecTimeOriginal", "-EXIF:SubSecTimeDigitized",
@@ -59,6 +60,39 @@ def date(f):
     return subprocess.run(["exiftool", "-s3", "-DateTimeOriginal", f], capture_output=True, text=True).stdout.strip()
 
 
+def fallback(orig):
+    """No EXIF date: use the earlier of the file's created/modified time, else a YYYYMMDD in the name.
+    Returns (date 'Y:m:d H:M:S', offset '+05:30' or None, label) or None."""
+    out = subprocess.run(["exiftool", "-s3", "-FileCreateDate", "-FileModifyDate", orig],
+                         capture_output=True, text=True).stdout.split("\n")
+    times = []
+    for line in out:
+        try:
+            times.append(datetime.strptime(line.strip(), "%Y:%m:%d %H:%M:%S%z"))
+        except ValueError:
+            pass
+    if times:
+        d = min(times)
+        z = d.strftime("%z")
+        return d.strftime("%Y:%m:%d %H:%M:%S"), f"{z[:3]}:{z[3:]}", "file date"
+    m = re.search(r"(?<!\d)((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)", os.path.basename(orig))
+    if m:  # date only, no time of day
+        return f"{m[1]}:{m[2]}:{m[3]} 00:00:00", None, "date in filename"
+
+
+def with_date(orig, tmp, dt, off):
+    """Copy of the original that carries dt as a real EXIF date, so the normal copy path works. Original untouched."""
+    copy = os.path.join(tmp, os.path.basename(orig))
+    shutil.copy(orig, copy)
+    tags = [f"-EXIF:DateTimeOriginal={dt}", f"-EXIF:CreateDate={dt}"]
+    if off:
+        tags += [f"-EXIF:{t}={off}" for t in ("OffsetTime", "OffsetTimeOriginal", "OffsetTimeDigitized")]
+    r = subprocess.run(["exiftool", "-q", "-overwrite_original", *tags, copy], capture_output=True, text=True)
+    if r.returncode or "Error" in r.stderr or date(copy) != dt:
+        sys.exit(f"couldn't use the fallback date for this original format: {r.stderr.strip()}")
+    return copy
+
+
 def paths(line):
     # a dragged file arrives as a backslash-escaped or quoted path; shlex undoes both
     return [os.path.expanduser(p) for p in shlex.split(line)]
@@ -100,25 +134,30 @@ def main():
 
     have = subprocess.run(["exiftool", "-s3", "-DateTimeOriginal", "-GPSLatitude", "-Make", "-Model", orig],
                           capture_output=True, text=True).stdout.strip()
-    if not have:  # nothing to copy: don't pretend success
-        sys.exit("\nThe original has no date, GPS or camera/phone metadata, so there is nothing to copy.\n"
-                 "Photos sent via WhatsApp, Telegram, Instagram or screenshots have it stripped; use the file straight from the phone/camera.")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = orig
+        fb = None if date(orig) else fallback(orig)
+        if fb:
+            src = with_date(orig, tmp, fb[0], fb[1])
+            print(f"No EXIF date in the original; using its {fb[2]}: {fb[0]}{fb[1] or ''}", flush=True)
+        elif not have:  # nothing to copy: don't pretend success
+            sys.exit("\nThe original has no date, GPS or camera/phone metadata, and no usable file date or filename date.")
 
-    print()
-    failed = 0
-    for f in edited:  # one file at a time so one unsupported format doesn't block the rest
-        ok, err, how = False, "", ""
-        if os.path.splitext(f)[1].lower() not in RAW:
-            ok, err = write(orig, f, TAGS + EXTRA)
-            how = "EXIF"
-            if not ok:  # e.g. GIF has no EXIF block: store the same data as XMP
-                ok, err2 = write(orig, f, XMP_TAGS)
-                how, err = "XMP", err2 or err
-        if not ok:  # RAW, or a format that can't hold metadata (BMP, ...): write a sidecar
-            ok, name, err2 = sidecar(orig, f)
-            how, err = f"sidecar {name}", err2 or err
-        print(f"{'OK  ' if ok else 'FAIL'} {os.path.basename(f)}" + (f"  ({how})" if ok else f"  - {err}"))
-        failed += not ok
+        print()
+        failed = 0
+        for f in edited:  # one file at a time so one unsupported format doesn't block the rest
+            ok, err, how = False, "", ""
+            if os.path.splitext(f)[1].lower() not in RAW:
+                ok, err = write(src, f, TAGS + EXTRA)
+                how = "EXIF"
+                if not ok:  # e.g. GIF has no EXIF block: store the same data as XMP
+                    ok, err2 = write(src, f, XMP_TAGS)
+                    how, err = "XMP", err2 or err
+            if not ok:  # RAW, or a format that can't hold metadata (BMP, ...): write a sidecar
+                ok, name, err2 = sidecar(src, f)
+                how, err = f"sidecar {name}", err2 or err
+            print(f"{'OK  ' if ok else 'FAIL'} {os.path.basename(f)}" + (f"  ({how})" if ok else f"  - {err}"))
+            failed += not ok
     sys.exit(1 if failed else 0)
 
 

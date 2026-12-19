@@ -29,6 +29,10 @@ metacopy ORIGINAL EXPORT1 [EXPORT2 ...]    # no prompts
 Capture date/time (+ timezone offset), all GPS fields, make/model/lens/software,
 exposure, aperture, ISO, focal length, flash. The export's file dates are set to the capture time.
 
+**No EXIF in the original?** (WhatsApp, screenshots, ...) the date is taken from the file's own created/modified time
+(earlier of the two), else from a `YYYYMMDD` in the filename, and written into the export as real EXIF. That is when the file
+was saved, which can be later than when the photo was taken. GPS and phone details can't be recovered.
+
 ## Formats
 
 | Format | Where the data goes |
