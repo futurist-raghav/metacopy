@@ -1,9 +1,28 @@
 {
   "name": "metacopy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Copy date/time, GPS and camera/phone metadata from an original photo into Lightroom-exported files (JPEG, HEIC, PNG, TIFF, DNG, PSD, JXL, RAW sidecars...)",
-  "bin": { "metacopy": "metacopy" },
-  "files": ["metacopy"],
-  "keywords": ["exif", "lightroom", "metadata", "gps", "exiftool"],
-  "license": "MIT"
+  "bin": {
+    "metacopy": "metacopy"
+  },
+  "files": [
+    "metacopy",
+    "README.md"
+  ],
+  "keywords": [
+    "exif",
+    "lightroom",
+    "metadata",
+    "gps",
+    "exiftool"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/futurist-raghav/metacopy.git"
+  },
+  "homepage": "https://github.com/futurist-raghav/metacopy#readme",
+  "bugs": {
+    "url": "https://github.com/futurist-raghav/metacopy/issues"
+  }
 }
