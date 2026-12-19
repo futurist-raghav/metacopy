@@ -98,6 +98,12 @@ def main():
     subprocess.run(["exiftool", "-s", "-G1", "-DateTimeOriginal", "-OffsetTimeOriginal", "-GPSLatitude",
                     "-GPSLongitude", "-GPSAltitude", "-Make", "-Model", "-LensModel", orig])
 
+    have = subprocess.run(["exiftool", "-s3", "-DateTimeOriginal", "-GPSLatitude", "-Make", "-Model", orig],
+                          capture_output=True, text=True).stdout.strip()
+    if not have:  # nothing to copy: don't pretend success
+        sys.exit("\nThe original has no date, GPS or camera/phone metadata, so there is nothing to copy.\n"
+                 "Photos sent via WhatsApp, Telegram, Instagram or screenshots have it stripped; use the file straight from the phone/camera.")
+
     print()
     failed = 0
     for f in edited:  # one file at a time so one unsupported format doesn't block the rest
